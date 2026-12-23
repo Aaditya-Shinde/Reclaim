@@ -3,86 +3,294 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#0a0e17">
   <title>Reclaim — Settings</title>
   <style>
-    * { box-sizing: border-box; }
+    :root {
+      --bg: #0a0e17;
+      --bg-2: #121a2b;
+      --card: rgba(255, 255, 255, 0.05);
+      --stroke: rgba(255, 255, 255, 0.10);
+      --text: #eef4ff;
+      --muted: #8a97ad;
+      --accent: #55ffaa;
+      --accent-dim: rgba(85, 255, 170, 0.15);
+      --danger: #ff6b6b;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; padding: 0; min-height: 100%; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      margin: 0; padding: 0;
-      background: #f5f5f5; color: #333;
-      display: flex; flex-direction: column; align-items: center;
+      background: radial-gradient(120% 90% at 50% 0%, var(--bg-2) 0%, var(--bg) 60%);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
       min-height: 100vh;
+      padding: 28px 18px 36px;
     }
-    .container { width: 100%; max-width: 420px; padding: 24px; }
-    h1 { font-size: 20px; margin: 0 0 8px; font-weight: 600; }
-    p.note { font-size: 14px; color: #666; margin: 0 0 24px; }
-    .field { margin-bottom: 20px; width: 100%; }
-    label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
-    input[type="number"] {
-      width: 100%; font-size: 20px; padding: 12px;
-      border: 1px solid #ccc; border-radius: 8px;
-      background: #fff;
+    .wrap { width: 100%; max-width: 400px; }
+
+    .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+    .brand .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 14px var(--accent);
     }
-    .actions { display: flex; gap: 10px; margin-top: 32px; width: 100%; }
-    button {
-      flex: 1; font-size: 16px; font-weight: 600; padding: 14px;
-      border: none; border-radius: 8px; cursor: pointer;
+    .brand h1 { font-size: 20px; font-weight: 700; letter-spacing: 0.14em; margin: 0; }
+    .subtitle { margin: 0 0 22px; color: var(--muted); font-size: 14px; line-height: 1.45; }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--stroke);
+      border-radius: 20px;
+      padding: 18px;
+      backdrop-filter: blur(6px);
     }
-    button.save { background: #007aff; color: #fff; }
-    button.save:active { background: #005bb5; }
-    button.cancel { background: #fff; border: 1px solid #ccc; color: #333; }
-    button.cancel:active { background: #eee; }
+    .label {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.16em;
+      color: var(--muted); text-transform: uppercase; margin: 0 0 12px;
+    }
+
+    .stepper { display: flex; align-items: center; gap: 12px; }
+    .step-btn {
+      width: 48px; height: 48px; flex: 0 0 48px;
+      border-radius: 14px;
+      border: 1px solid var(--stroke);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+      font-size: 24px; font-weight: 600; line-height: 1;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      transition: background 120ms ease, transform 80ms ease;
+    }
+    .step-btn:active { background: rgba(255, 255, 255, 0.14); transform: scale(0.96); }
+
+    .value-box {
+      flex: 1 1 auto;
+      display: flex; align-items: baseline; justify-content: center; gap: 6px;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--stroke);
+      border-radius: 14px;
+      padding: 8px 10px;
+    }
+    #duration {
+      width: 100%; min-width: 0;
+      background: transparent; border: none; outline: none;
+      color: var(--accent);
+      font-size: 40px; font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+      font-family: "SF Mono", ui-monospace, "Roboto Mono", Menlo, monospace;
+      -moz-appearance: textfield;
+      appearance: textfield;
+    }
+    #duration::-webkit-outer-spin-button,
+    #duration::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+    .unit { color: var(--muted); font-size: 13px; font-weight: 600; padding-right: 4px; }
+
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+    .chip {
+      border: 1px solid var(--stroke);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      font-size: 13px; font-weight: 600;
+      padding: 8px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+    .chip:active { background: var(--accent-dim); }
+    .chip.active {
+      background: var(--accent-dim);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .save-btn {
+      width: 100%;
+      margin-top: 18px;
+      padding: 16px;
+      border: none; border-radius: 16px;
+      background: var(--accent);
+      color: #04130c;
+      font-size: 16px; font-weight: 800; letter-spacing: 0.02em;
+      cursor: pointer;
+      transition: filter 120ms ease, transform 80ms ease;
+    }
+    .save-btn:active { filter: brightness(0.92); transform: scale(0.99); }
+    .save-btn:disabled { opacity: 0.55; cursor: default; }
+
+    .status {
+      min-height: 20px;
+      margin-top: 12px;
+      text-align: center;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .status.ok { color: var(--accent); }
+    .status.err { color: var(--danger); }
   </style>
 </head>
 <body>
-  <div class="container">
-    <h1>Reclaim</h1>
-    <p class="note">Set the timer duration in seconds. Default is 10.</p>
-
-    <div class="field">
-      <label for="duration">Timer duration (seconds)</label>
-      <input type="number" id="duration" min="1" max="3600" value="10">
+  <div class="wrap">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>RECLAIM</h1>
     </div>
+    <p class="subtitle">Buffer timer &mdash; how long the watch waits before it lets go.</p>
 
-    <div class="actions">
-      <button class="cancel" onclick="window.location.href='pebblejs://close#'">Cancel</button>
-      <button class="save" onclick="save()">Save</button>
+    <div class="card">
+      <p class="label">Timer duration</p>
+      <div class="stepper">
+        <button class="step-btn" type="button" id="dec" aria-label="Decrease">&minus;</button>
+        <div class="value-box">
+          <input id="duration" type="number" inputmode="numeric" min="1" max="86400" value="10">
+          <span class="unit">sec</span>
+        </div>
+        <button class="step-btn" type="button" id="inc" aria-label="Increase">+</button>
+      </div>
+
+      <div class="presets" id="presets">
+        <button class="chip" type="button" data-seconds="30">30s</button>
+        <button class="chip" type="button" data-seconds="60">1m</button>
+        <button class="chip" type="button" data-seconds="300">5m</button>
+        <button class="chip" type="button" data-seconds="600">10m</button>
+        <button class="chip" type="button" data-seconds="900">15m</button>
+        <button class="chip" type="button" data-seconds="1800">30m</button>
+      </div>
+
+      <button class="save-btn" type="button" id="save">Save to watch</button>
+      <div class="status" id="status" role="status"></div>
     </div>
   </div>
 
   <script>
-    var defaultDuration = 10;
+    (function () {
+      var DEFAULT_SECONDS = 10;
+      var MIN_SECONDS = 1;
+      var MAX_SECONDS = 86400;
+      var STORAGE_KEY = 'buffer-duration';
 
-    function load() {
-      var stored = localStorage.getItem('buffer-duration');
       var input = document.getElementById('duration');
-      input.value = stored ? parseInt(stored, 10) : defaultDuration;
-    }
+      var statusEl = document.getElementById('status');
+      var saveBtn = document.getElementById('save');
+      var chips = Array.prototype.slice.call(document.querySelectorAll('.chip'));
 
-    function save() {
-      var input = document.getElementById('duration');
-      var seconds = parseInt(input.value, 10);
-      if (!seconds || seconds < 1) {
-        seconds = defaultDuration;
-        input.value = seconds;
+      function clamp(value) {
+        var n = parseInt(value, 10);
+        if (isNaN(n)) n = DEFAULT_SECONDS;
+        if (n < MIN_SECONDS) n = MIN_SECONDS;
+        if (n > MAX_SECONDS) n = MAX_SECONDS;
+        return n;
       }
 
-      localStorage.setItem('buffer-duration', seconds);
+      function fromUrl() {
+        try {
+          var params = new URLSearchParams(window.location.search);
+          if (params.has('duration')) return parseInt(params.get('duration'), 10);
+        } catch (e) {}
+        return null;
+      }
 
-      if (window.Pebble) {
-        Pebble.sendAppMessage({
-          'duration': seconds
+      function currentSeconds() {
+        return clamp(input.value);
+      }
+
+      function refreshChips() {
+        var value = currentSeconds();
+        chips.forEach(function (chip) {
+          chip.classList.toggle('active', parseInt(chip.getAttribute('data-seconds'), 10) === value);
         });
       }
 
-      window.location.href = 'pebblejs://close#';
-    }
+      function setValue(seconds) {
+        input.value = clamp(seconds);
+        refreshChips();
+      }
 
-    load();
+      function setStatus(message, kind) {
+        statusEl.textContent = message || '';
+        statusEl.className = 'status' + (kind ? ' ' + kind : '');
+      }
 
-    document.getElementById('duration').addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') save();
-    });
+      // Initial value: URL parameter -> saved value -> default.
+      var initial = fromUrl();
+      if (initial === null || isNaN(initial)) {
+        var stored = parseInt(localStorage.getItem(STORAGE_KEY), 10);
+        initial = isNaN(stored) ? DEFAULT_SECONDS : stored;
+      }
+      setValue(initial);
+
+      document.getElementById('dec').addEventListener('click', function () {
+        setValue(currentSeconds() - (currentSeconds() > 60 ? 10 : 1));
+        setStatus('');
+      });
+      document.getElementById('inc').addEventListener('click', function () {
+        setValue(currentSeconds() + (currentSeconds() >= 60 ? 10 : 1));
+        setStatus('');
+      });
+      input.addEventListener('input', function () {
+        refreshChips();
+        setStatus('');
+      });
+      input.addEventListener('blur', function () {
+        setValue(currentSeconds());
+      });
+      chips.forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          setValue(chip.getAttribute('data-seconds'));
+          setStatus('');
+        });
+      });
+
+      function saveToWatch(seconds) {
+        // Modern bundled config page bridge (configPage in package.json):
+        // the page talks to pkjs, which forwards the value to the watch.
+        if (window.Pebble && typeof window.Pebble.sendMessage === 'function') {
+          saveBtn.disabled = true;
+          setStatus('Sending to watch\u2026');
+          Promise.resolve(window.Pebble.sendMessage('pkjs', { duration: seconds }))
+            .then(function (reply) {
+              if (reply && reply.ok === false) {
+                throw new Error('watch did not acknowledge');
+              }
+              setStatus('Saved \u2014 ' + seconds + 's buffer is live.', 'ok');
+            })
+            .catch(function () {
+              setStatus('Saved here, but the watch did not answer. Is Reclaim open?', 'err');
+            })
+            .then(function () {
+              saveBtn.disabled = false;
+            });
+          return;
+        }
+
+        // Legacy webview flow: return the settings in the close URL and let
+        // pkjs (index.js) forward them via AppMessage.
+        if (window.Pebble && typeof window.Pebble.sendAppMessage === 'function') {
+          window.Pebble.sendAppMessage({ duration: seconds });
+        }
+        window.location.href = 'pebblejs://close#' +
+          encodeURIComponent(JSON.stringify({ duration: seconds }));
+      }
+
+      function save() {
+        var seconds = currentSeconds();
+        input.value = seconds;
+        refreshChips();
+        localStorage.setItem(STORAGE_KEY, String(seconds));
+        saveToWatch(seconds);
+      }
+
+      saveBtn.addEventListener('click', save);
+      input.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          input.blur();
+          save();
+        }
+      });
+    })();
   </script>
 </body>
 </html>

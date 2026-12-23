@@ -2,13 +2,15 @@
 #include <time.h>
 
 static Window *s_window;
+static Layer *s_canvas_layer;      // progress bar, cancel button, cancel glyph
+static TextLayer *s_header_layer;  // "RECLAIM" / "CANCELLED"
+static TextLayer *s_timer_layer;   // large countdown readout
 
-// Sidebar (right strip) fill layer — also used to "redshift" the screen on cancel.
-static TextLayer *s_sidebar_layer;
-// Main countdown readout (MM:SS) — shows "cancel" in cancel state.
-static TextLayer *s_timer_layer;
-// Cancel glyph ("x") in the sidebar, aligned with the down button.
-static TextLayer *s_cancel_layer;
+// UI geometry (computed once in window_load from the screen bounds).
+static GRect s_bar_rect;
+static GPoint s_screen_center;
+static GPoint s_cancel_center;
+static uint16_t s_cancel_radius;
 
 // Timers
 static AppTimer *s_tick_timer;        // 1-second repeating countdown
@@ -25,9 +27,6 @@ static bool s_closing;                // app is terminating
 static bool s_window_on_stack;        // whether our window is currently visible
 static bool s_ui_ready;               // whether window layers are currently created
 
-// Message key index matches package.json messageKeys: ["duration"] => 0
-#define MSG_KEY_DURATION 0
-
 // Persistent storage keys
 #define PERSIST_KEY_DURATION 1
 #define PERSIST_KEY_TIMER_STATE 2
@@ -35,9 +34,9 @@ static bool s_ui_ready;               // whether window layers are currently cre
 // Default timer duration (seconds). Configurable via app settings.
 #define DEFAULT_DURATION_SEC (10) //PLACEHOLDER
 
-#define SIDEBAR_WIDTH 44
 #define AUTO_BG_MS 3000
 #define CLOSE_AFTER_CANCEL_MS 3000
+#define CANCEL_MARGIN 16
 
 typedef struct {
   int32_t end_time;
@@ -86,35 +85,81 @@ static bool background_timer_running(void) {
   return s_running && !s_cancelled && !s_closing && s_remaining_sec > 0;
 }
 
-static void update_display(void) {
-  if (!s_ui_ready || !s_window || !s_sidebar_layer || !s_timer_layer || !s_cancel_layer) {
-    return;
-  }
-
-  GColor bg = s_cancelled ? GColorRed : GColorBlack;
-  window_set_background_color(s_window, bg);
-  text_layer_set_background_color(s_sidebar_layer, bg);
+// Draws the progress bar, cancel button and the big cancel glyph.
+static void canvas_update_proc(Layer *layer, GContext *ctx) {
+  graphics_context_set_antialiased(ctx, true);
 
   if (s_cancelled) {
-    text_layer_set_text(s_timer_layer, "cancel");
-    text_layer_set_text(s_cancel_layer, "");
+    // Cancel state: a large "X" in the middle of the screen, no timer.
+    int arm = (s_screen_center.x < s_screen_center.y ? s_screen_center.x : s_screen_center.y) / 4;
+    graphics_context_set_stroke_color(ctx, COLOR_FALLBACK(GColorWhite, GColorBlack));
+    graphics_context_set_stroke_width(ctx, 8);
+    graphics_draw_line(ctx, GPoint(s_screen_center.x - arm, s_screen_center.y - arm),
+                            GPoint(s_screen_center.x + arm, s_screen_center.y + arm));
+    graphics_draw_line(ctx, GPoint(s_screen_center.x + arm, s_screen_center.y - arm),
+                            GPoint(s_screen_center.x - arm, s_screen_center.y + arm));
     return;
   }
 
-  text_layer_set_text(s_cancel_layer, "x");
+  // Progress bar track.
+  uint16_t radius = s_bar_rect.size.h / 2;
+  graphics_context_set_fill_color(ctx, COLOR_FALLBACK(GColorDarkGray, GColorDarkGray));
+  graphics_fill_rect(ctx, s_bar_rect, radius, GCornersAll);
 
-  if (!s_running) {
-    text_layer_set_text(s_timer_layer, "00:00");
+  // Progress bar fill: the remaining fraction of the configured duration.
+  if (s_running && s_duration_sec > 0 && s_remaining_sec > 0) {
+    uint32_t clamped = s_remaining_sec > s_duration_sec ? s_duration_sec : s_remaining_sec;
+    int fill_w = (s_bar_rect.size.w * (int)clamped) / (int)s_duration_sec;
+    if (fill_w > 0) {
+      uint16_t fill_radius = (fill_w < 2 * radius) ? (uint16_t)(fill_w / 2) : radius;
+      GRect fill_rect = GRect(s_bar_rect.origin.x, s_bar_rect.origin.y, (int16_t)fill_w, s_bar_rect.size.h);
+      graphics_context_set_fill_color(ctx, COLOR_FALLBACK(GColorMediumAquamarine, GColorWhite));
+      graphics_fill_rect(ctx, fill_rect, fill_radius, GCornersAll);
+    }
+  }
+
+  // Cancel button: circle with an "x", aligned with the down button.
+  graphics_context_set_fill_color(ctx, COLOR_FALLBACK(GColorDarkGray, GColorLightGray));
+  graphics_fill_circle(ctx, s_cancel_center, s_cancel_radius);
+  graphics_context_set_stroke_color(ctx, COLOR_FALLBACK(GColorWhite, GColorBlack));
+  graphics_context_set_stroke_width(ctx, 3);
+  int r = s_cancel_radius - 6;
+  graphics_draw_line(ctx, GPoint(s_cancel_center.x - r, s_cancel_center.y - r),
+                          GPoint(s_cancel_center.x + r, s_cancel_center.y + r));
+  graphics_draw_line(ctx, GPoint(s_cancel_center.x + r, s_cancel_center.y - r),
+                          GPoint(s_cancel_center.x - r, s_cancel_center.y + r));
+}
+
+static void update_display(void) {
+  if (!s_ui_ready || !s_window || !s_canvas_layer || !s_header_layer || !s_timer_layer) {
     return;
   }
 
-  sync_remaining_from_clock();
-  uint32_t minutes = s_remaining_sec / 60;
-  uint32_t seconds = s_remaining_sec % 60;
+  if (s_cancelled) {
+    // Redshifted cancel state: no timer, "CANCELLED" header, big X on the canvas.
+    window_set_background_color(s_window, COLOR_FALLBACK(GColorDarkCandyAppleRed, GColorWhite));
+    text_layer_set_text_color(s_header_layer, COLOR_FALLBACK(GColorWhite, GColorBlack));
+    text_layer_set_text(s_header_layer, "CANCELLED");
+    text_layer_set_text(s_timer_layer, "");
+  } else {
+    window_set_background_color(s_window, GColorBlack);
+    text_layer_set_text_color(s_header_layer, COLOR_FALLBACK(GColorMediumAquamarine, GColorWhite));
+    text_layer_set_text(s_header_layer, "RECLAIM");
 
-  static char buffer[9];
-  snprintf(buffer, sizeof(buffer), "%02lu:%02lu", (unsigned long)minutes, (unsigned long)seconds);
-  text_layer_set_text(s_timer_layer, buffer);
+    if (!s_running) {
+      text_layer_set_text(s_timer_layer, "00:00");
+    } else {
+      sync_remaining_from_clock();
+      uint32_t minutes = s_remaining_sec / 60;
+      uint32_t seconds = s_remaining_sec % 60;
+      static char buffer[12];
+      snprintf(buffer, sizeof(buffer), "%02lu:%02lu",
+               (unsigned long)minutes, (unsigned long)seconds);
+      text_layer_set_text(s_timer_layer, buffer);
+    }
+  }
+
+  layer_mark_dirty(s_canvas_layer);
 }
 
 static void exit_app_completely(void) {
@@ -218,7 +263,7 @@ static void prv_click_config_provider(void *context) {
 }
 
 static void inbox_received_handler(DictionaryIterator *iter, void *context) {
-  Tuple *duration_tuple = dict_find(iter, MSG_KEY_DURATION);
+  Tuple *duration_tuple = dict_find(iter, MESSAGE_KEY_duration);
   if (!duration_tuple) {
     return;
   }
@@ -228,9 +273,12 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
     seconds = DEFAULT_DURATION_SEC;
   }
   persist_write_int(PERSIST_KEY_DURATION, (int)seconds);
+
+  uint32_t previous = s_duration_sec;
   s_duration_sec = seconds;
 
-  if (s_running && !s_cancelled && !s_closing) {
+  // Restart a running timer only if the configured duration actually changed.
+  if (s_running && !s_cancelled && !s_closing && seconds != previous) {
     start_fresh_timer(seconds);
   }
 }
@@ -238,33 +286,58 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
 static void prv_window_load(Window *window) {
   Layer *window_layer = window_get_root_layer(window);
   GRect bounds = layer_get_bounds(window_layer);
-  int sidebar_x = bounds.size.w - SIDEBAR_WIDTH;
-  int main_w = bounds.size.w - SIDEBAR_WIDTH;
+  int w = bounds.size.w;
+  int h = bounds.size.h;
 
-  s_sidebar_layer = text_layer_create(GRect(sidebar_x, 0, SIDEBAR_WIDTH, bounds.size.h));
-  text_layer_set_text(s_sidebar_layer, "");
-  text_layer_set_background_color(s_sidebar_layer, GColorBlack);
-  layer_add_child(window_layer, text_layer_get_layer(s_sidebar_layer));
+  s_screen_center = GPoint(w / 2, h / 2);
 
-  s_timer_layer = text_layer_create(GRect(0, bounds.size.h / 2 - 24, main_w, 48));
-  text_layer_set_font(s_timer_layer, fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD));
-  text_layer_set_text_color(s_timer_layer, GColorWhite);
+  // Full-screen canvas for the progress bar, cancel button and cancel glyph.
+  s_canvas_layer = layer_create(bounds);
+  layer_set_update_proc(s_canvas_layer, canvas_update_proc);
+  layer_add_child(window_layer, s_canvas_layer);
+
+  // Header / status label ("RECLAIM", flips to "CANCELLED" on cancel).
+  s_header_layer = text_layer_create(GRect(0, PBL_IF_ROUND_ELSE(14, 8), w, 20));
+  text_layer_set_font(s_header_layer, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD));
+  text_layer_set_background_color(s_header_layer, GColorClear);
+  text_layer_set_text_color(s_header_layer, COLOR_FALLBACK(GColorMediumAquamarine, GColorWhite));
+  text_layer_set_text_alignment(s_header_layer, GTextAlignmentCenter);
+  text_layer_set_text(s_header_layer, "RECLAIM");
+  layer_add_child(window_layer, text_layer_get_layer(s_header_layer));
+
+  // Large countdown readout.
+  int timer_center_y = h * 44 / 100;
+  s_timer_layer = text_layer_create(GRect(0, timer_center_y - 24, w, 48));
+  text_layer_set_font(s_timer_layer, fonts_get_system_font(FONT_KEY_LECO_38_BOLD_NUMBERS));
   text_layer_set_background_color(s_timer_layer, GColorClear);
+  text_layer_set_text_color(s_timer_layer, GColorWhite);
   text_layer_set_text_alignment(s_timer_layer, GTextAlignmentCenter);
   layer_add_child(window_layer, text_layer_get_layer(s_timer_layer));
 
-  s_cancel_layer = text_layer_create(GRect(sidebar_x, bounds.size.h - 52, SIDEBAR_WIDTH, 44));
-  text_layer_set_font(s_cancel_layer, fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD));
-  text_layer_set_text_color(s_cancel_layer, GColorWhite);
-  text_layer_set_background_color(s_cancel_layer, GColorClear);
-  text_layer_set_text_alignment(s_cancel_layer, GTextAlignmentCenter);
-  text_layer_set_text(s_cancel_layer, "x");
-  layer_add_child(window_layer, text_layer_get_layer(s_cancel_layer));
+  // Slim rounded progress bar below the countdown.
+  int bar_margin = w / 6;
+  s_bar_rect = GRect(bar_margin, timer_center_y + 30, w - 2 * bar_margin, 8);
+
+  // Cancel button (bottom-right; pulled inward on round screens).
+  s_cancel_radius = 15;
+  s_cancel_center = PBL_IF_ROUND_ELSE(
+      GPoint(w / 2 + (w * 24) / 100, h / 2 + (h * 29) / 100),
+      GPoint(w - CANCEL_MARGIN - s_cancel_radius, h - CANCEL_MARGIN - s_cancel_radius));
 
   s_ui_ready = true;
   s_window_on_stack = true;
 
-  // Resume persisted timer if one is still active and unexpired.
+  // Load the duration configured by the companion app; default to the placeholder value.
+  uint32_t duration_sec = DEFAULT_DURATION_SEC;
+  if (persist_exists(PERSIST_KEY_DURATION)) {
+    int saved = persist_read_int(PERSIST_KEY_DURATION);
+    if (saved > 0) {
+      duration_sec = (uint32_t)saved;
+    }
+  }
+  s_duration_sec = duration_sec;
+
+  // Resume a persisted timer if one is still active and unexpired.
   SavedTimerState saved_state = {0};
   if (persist_exists(PERSIST_KEY_TIMER_STATE) &&
       persist_read_data(PERSIST_KEY_TIMER_STATE, &saved_state, sizeof(saved_state)) == (int)sizeof(saved_state) &&
@@ -280,30 +353,22 @@ static void prv_window_load(Window *window) {
       update_display();
       stop_timer_handle(&s_tick_timer);
       s_tick_timer = app_timer_register(1000, tick_timer_callback, NULL);
+      s_auto_bg_timer = app_timer_register(AUTO_BG_MS, auto_bg_timer_callback, NULL);
       return;
     }
     clear_timer_state();
-  }
-
-  // Fresh start: read duration from persistent storage; default to 10 seconds.
-  uint32_t duration_sec = DEFAULT_DURATION_SEC;
-  if (persist_exists(PERSIST_KEY_DURATION)) {
-    int saved = persist_read_int(PERSIST_KEY_DURATION);
-    if (saved > 0) {
-      duration_sec = (uint32_t)saved;
-    }
   }
 
   start_fresh_timer(duration_sec);
 }
 
 static void prv_window_unload(Window *window) {
-  text_layer_destroy(s_sidebar_layer);
+  text_layer_destroy(s_header_layer);
   text_layer_destroy(s_timer_layer);
-  text_layer_destroy(s_cancel_layer);
-  s_sidebar_layer = NULL;
+  layer_destroy(s_canvas_layer);
+  s_header_layer = NULL;
   s_timer_layer = NULL;
-  s_cancel_layer = NULL;
+  s_canvas_layer = NULL;
   s_ui_ready = false;
   s_window_on_stack = false;
 }

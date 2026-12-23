@@ -22,6 +22,7 @@
     "watchapp": {
       "watchface": false
     },
+    "configPage": "src/pkjs/config.html",
     "messageKeys": [
       "duration"
     ],
