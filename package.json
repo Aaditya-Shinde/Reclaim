@@ -1,0 +1,32 @@
+{
+  "name": "reclaim",
+  "author": "Aaditya Shinde",
+  "version": "0.0.1",
+  "keywords": ["pebble-app"],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Reclaim",
+    "uuid": "f8041570-8ac8-4422-a0ba-8c2485d1d2aa",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "aplite",
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery",
+      "flint",
+      "gabbro"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "messageKeys": [
+      "duration"
+    ],
+    "resources": {
+      "media": []
+    }
+  }
+}

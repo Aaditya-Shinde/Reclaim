@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Reclaim — Settings</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      margin: 0; padding: 0;
+      background: #f5f5f5; color: #333;
+      display: flex; flex-direction: column; align-items: center;
+      min-height: 100vh;
+    }
+    .container { width: 100%; max-width: 420px; padding: 24px; }
+    h1 { font-size: 20px; margin: 0 0 8px; font-weight: 600; }
+    p.note { font-size: 14px; color: #666; margin: 0 0 24px; }
+    .field { margin-bottom: 20px; width: 100%; }
+    label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+    input[type="number"] {
+      width: 100%; font-size: 20px; padding: 12px;
+      border: 1px solid #ccc; border-radius: 8px;
+      background: #fff;
+    }
+    .actions { display: flex; gap: 10px; margin-top: 32px; width: 100%; }
+    button {
+      flex: 1; font-size: 16px; font-weight: 600; padding: 14px;
+      border: none; border-radius: 8px; cursor: pointer;
+    }
+    button.save { background: #007aff; color: #fff; }
+    button.save:active { background: #005bb5; }
+    button.cancel { background: #fff; border: 1px solid #ccc; color: #333; }
+    button.cancel:active { background: #eee; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Reclaim</h1>
+    <p class="note">Set the timer duration in seconds. Default is 10.</p>
+
+    <div class="field">
+      <label for="duration">Timer duration (seconds)</label>
+      <input type="number" id="duration" min="1" max="3600" value="10">
+    </div>
+
+    <div class="actions">
+      <button class="cancel" onclick="window.location.href='pebblejs://close#'">Cancel</button>
+      <button class="save" onclick="save()">Save</button>
+    </div>
+  </div>
+
+  <script>
+    var defaultDuration = 10;
+
+    function load() {
+      var stored = localStorage.getItem('buffer-duration');
+      var input = document.getElementById('duration');
+      input.value = stored ? parseInt(stored, 10) : defaultDuration;
+    }
+
+    function save() {
+      var input = document.getElementById('duration');
+      var seconds = parseInt(input.value, 10);
+      if (!seconds || seconds < 1) {
+        seconds = defaultDuration;
+        input.value = seconds;
+      }
+
+      localStorage.setItem('buffer-duration', seconds);
+
+      if (window.Pebble) {
+        Pebble.sendAppMessage({
+          'duration': seconds
+        });
+      }
+
+      window.location.href = 'pebblejs://close#';
+    }
+
+    load();
+
+    document.getElementById('duration').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') save();
+    });
+  </script>
+</body>
+</html>
