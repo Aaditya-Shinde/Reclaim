@@ -24,6 +24,7 @@ static time_t s_end_time;             // wall-clock deadline for background resu
 static bool s_running;                // timer actively counting down
 static bool s_cancelled;              // user pressed down to cancel
 static bool s_closing;                // app is terminating
+static bool s_settings_mode;          // companion app settings page is open
 static bool s_window_on_stack;        // whether our window is currently visible
 static bool s_ui_ready;               // whether window layers are currently created
 
@@ -144,7 +145,7 @@ static void update_display(void) {
   } else {
     window_set_background_color(s_window, GColorBlack);
     text_layer_set_text_color(s_header_layer, COLOR_FALLBACK(GColorMediumAquamarine, GColorWhite));
-    text_layer_set_text(s_header_layer, "RECLAIM");
+    text_layer_set_text(s_header_layer, s_settings_mode ? "SETTINGS" : "RECLAIM");
 
     if (!s_running) {
       text_layer_set_text(s_timer_layer, "00:00");
@@ -186,7 +187,7 @@ static void exit_app_completely(void) {
 // 3 seconds after load: return to watchface silently.
 static void auto_bg_timer_callback(void *data) {
   s_auto_bg_timer = NULL;
-  if (s_closing || s_cancelled) {
+  if (s_closing || s_cancelled || s_settings_mode) {
     return;
   }
   if (s_window_on_stack && s_window) {
@@ -209,6 +210,12 @@ static void tick_timer_callback(void *data) {
   sync_remaining_from_clock();
   if (s_remaining_sec == 0) {
     s_running = false;
+    clear_timer_state();
+    if (s_settings_mode) {
+      // Keep the app alive while the companion settings page is open.
+      update_display();
+      return;
+    }
     exit_app_completely();
     return;
   }
@@ -217,7 +224,7 @@ static void tick_timer_callback(void *data) {
   s_tick_timer = app_timer_register(1000, tick_timer_callback, NULL);
 }
 
-static void start_fresh_timer(uint32_t duration_sec) {
+static void start_fresh_timer(uint32_t duration_sec, bool schedule_auto_bg) {
   stop_all_timers();
 
   s_duration_sec = (duration_sec == 0) ? DEFAULT_DURATION_SEC : duration_sec;
@@ -231,7 +238,9 @@ static void start_fresh_timer(uint32_t duration_sec) {
   update_display();
 
   s_tick_timer = app_timer_register(1000, tick_timer_callback, NULL);
-  s_auto_bg_timer = app_timer_register(AUTO_BG_MS, auto_bg_timer_callback, NULL);
+  if (schedule_auto_bg) {
+    s_auto_bg_timer = app_timer_register(AUTO_BG_MS, auto_bg_timer_callback, NULL);
+  }
 }
 
 static void cancel_timer(void) {
@@ -263,6 +272,22 @@ static void prv_click_config_provider(void *context) {
 }
 
 static void inbox_received_handler(DictionaryIterator *iter, void *context) {
+  Tuple *settings_tuple = dict_find(iter, MESSAGE_KEY_settings);
+  bool from_settings = false;
+
+  if (settings_tuple) {
+    bool active = settings_tuple->value->uint8 != 0;
+    s_settings_mode = active;
+    from_settings = active;
+    if (active) {
+      stop_timer_handle(&s_auto_bg_timer);
+    } else if (!s_closing && !s_cancelled && s_window_on_stack && !s_auto_bg_timer) {
+      // Settings closed: resume the normal 3s return to watchface.
+      s_auto_bg_timer = app_timer_register(AUTO_BG_MS, auto_bg_timer_callback, NULL);
+    }
+    update_display();
+  }
+
   Tuple *duration_tuple = dict_find(iter, MESSAGE_KEY_duration);
   if (!duration_tuple) {
     return;
@@ -279,7 +304,9 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
 
   // Restart a running timer only if the configured duration actually changed.
   if (s_running && !s_cancelled && !s_closing && seconds != previous) {
-    start_fresh_timer(seconds);
+    start_fresh_timer(seconds, !from_settings);
+  } else if (from_settings) {
+    update_display();
   }
 }
 
@@ -353,13 +380,15 @@ static void prv_window_load(Window *window) {
       update_display();
       stop_timer_handle(&s_tick_timer);
       s_tick_timer = app_timer_register(1000, tick_timer_callback, NULL);
-      s_auto_bg_timer = app_timer_register(AUTO_BG_MS, auto_bg_timer_callback, NULL);
+      if (!s_settings_mode) {
+        s_auto_bg_timer = app_timer_register(AUTO_BG_MS, auto_bg_timer_callback, NULL);
+      }
       return;
     }
     clear_timer_state();
   }
 
-  start_fresh_timer(duration_sec);
+  start_fresh_timer(duration_sec, true);
 }
 
 static void prv_window_unload(Window *window) {
@@ -380,6 +409,7 @@ static void app_focus_handler(bool in_focus) {
 }
 
 static void prv_init(void) {
+  s_settings_mode = false;
   s_window = window_create();
   window_set_click_config_provider(s_window, prv_click_config_provider);
   window_set_window_handlers(s_window, (WindowHandlers) {

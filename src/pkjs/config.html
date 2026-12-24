@@ -214,6 +214,20 @@
         statusEl.className = 'status' + (kind ? ' ' + kind : '');
       }
 
+      // Tell the watchapp (via pkjs) that the settings UI is open so it does
+      // not auto-background and drop the config session while editing.
+      function notifySettings(active) {
+        if (window.Pebble && typeof window.Pebble.sendMessage === 'function') {
+          try {
+            Promise.resolve(window.Pebble.sendMessage('pkjs', { settings: active }))
+              .catch(function () {});
+          } catch (e) {}
+        }
+      }
+
+      notifySettings(true);
+      window.addEventListener('pagehide', function () { notifySettings(false); });
+
       // Initial value: URL parameter -> saved value -> default.
       var initial = fromUrl();
       if (initial === null || isNaN(initial)) {

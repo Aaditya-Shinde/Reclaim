@@ -24,7 +24,8 @@
     },
     "configPage": "src/pkjs/config.html",
     "messageKeys": [
-      "duration"
+      "duration",
+      "settings"
     ],
     "resources": {
       "media": []

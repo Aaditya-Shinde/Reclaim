@@ -15,8 +15,22 @@ function rememberDuration(value) {
   return seconds;
 }
 
-function sendDuration(seconds, onSuccess, onFailure) {
-  Pebble.sendAppMessage({ duration: seconds }, onSuccess, onFailure);
+function sendDuration(seconds, fromSettings, onSuccess, onFailure) {
+  var message = { duration: seconds };
+  if (fromSettings) {
+    message.settings = 1;
+  }
+  Pebble.sendAppMessage(message, onSuccess, onFailure);
+}
+
+function sendSettingsFlag(active, onSuccess, onFailure) {
+  Pebble.sendAppMessage({ settings: active ? 1 : 0 }, onSuccess, onFailure);
+}
+
+function respondToConfig(e, reply) {
+  if (e && typeof e.respond === 'function') {
+    e.respond(reply);
+  }
 }
 
 // When the watchapp connects, push the saved setting so a change made while
@@ -24,42 +38,57 @@ function sendDuration(seconds, onSuccess, onFailure) {
 Pebble.addEventListener('ready', function() {
   var saved = localStorage.getItem(STORAGE_KEY);
   if (saved !== null) {
-    sendDuration(parseDuration(saved));
+    sendDuration(parseDuration(saved), false);
   }
 });
 
 // Legacy webview flow: opens config.html in a webview; the page returns its
 // result via pebblejs://close#<encoded JSON>.
 Pebble.addEventListener('showConfiguration', function() {
+  sendSettingsFlag(true);
   var saved = localStorage.getItem(STORAGE_KEY) || String(DEFAULT_SECONDS);
   Pebble.openURL('config.html?duration=' + encodeURIComponent(saved));
 });
 
 Pebble.addEventListener('webviewclosed', function(e) {
   if (!e || !e.response) {
+    sendSettingsFlag(false);
     return;
   }
   try {
     var config = JSON.parse(decodeURIComponent(e.response));
-    sendDuration(rememberDuration(config.duration));
+    // Keep the watch in settings mode until the duration has applied, then
+    // let it return to its normal auto-background behavior.
+    sendDuration(rememberDuration(config.duration), true, function() {
+      sendSettingsFlag(false);
+    }, function() {
+      sendSettingsFlag(false);
+    });
   } catch (err) {
     // Ignore malformed or cancelled response
+    sendSettingsFlag(false);
   }
 });
 
 // Bundled configPage flow: the page talks to pkjs with
-// Pebble.sendMessage('pkjs', { duration: <seconds> }).
+// Pebble.sendMessage('pkjs', { duration: <seconds> }) or
+// { settings: true/false } while the settings UI is open/closed.
 Pebble.addEventListener('configmessage', function(e) {
-  var seconds = rememberDuration(e && e.data ? e.data.duration : null);
-  Pebble.sendAppMessage({ duration: seconds },
+  var data = (e && e.data) || {};
+
+  if (typeof data.settings === 'boolean') {
+    sendSettingsFlag(data.settings,
+      function() { respondToConfig(e, { ok: true, settings: data.settings }); },
+      function() { respondToConfig(e, { ok: false, settings: data.settings }); });
+    return;
+  }
+
+  var seconds = rememberDuration(data.duration);
+  sendDuration(seconds, true,
     function() {
-      if (e && typeof e.respond === 'function') {
-        e.respond({ ok: true, duration: seconds });
-      }
+      respondToConfig(e, { ok: true, duration: seconds });
     },
     function() {
-      if (e && typeof e.respond === 'function') {
-        e.respond({ ok: false, duration: seconds });
-      }
+      respondToConfig(e, { ok: false, duration: seconds });
     });
 });
