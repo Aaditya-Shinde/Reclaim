@@ -174,10 +174,10 @@
       var saveBtn = document.getElementById('save');
       var chips = Array.prototype.slice.call(document.querySelectorAll('.chip'));
 
-      var seconds = DEFAULT_SECONDS;
-      var entryDigits = null; // digits typed in the current edit session
+      var buffer_duration = DEFAULT_SECONDS;
+      var entry_digits = null; // digits typed in the current edit session
 
-      function clamp(value) {
+      function clampDuration(value) {
         var n = parseInt(value, 10);
         if (isNaN(n)) n = DEFAULT_SECONDS;
         if (n < MIN_SECONDS) n = MIN_SECONDS;
@@ -189,8 +189,8 @@
         return n < 10 ? '0' + n : String(n);
       }
 
-      function formatSeconds(value) {
-        var total = clamp(value);
+      function formatDuration(value) {
+        var total = clampDuration(value);
         var hours = Math.floor(total / 3600);
         var minutes = Math.floor((total % 3600) / 60);
         var secs = total % 60;
@@ -205,25 +205,16 @@
         return null;
       }
 
-      function currentSeconds() {
-        return clamp(seconds);
-      }
-
       function refreshChips() {
-        var value = currentSeconds();
         chips.forEach(function (chip) {
-          chip.classList.toggle('active', parseInt(chip.getAttribute('data-seconds'), 10) === value);
+          chip.classList.toggle('active', parseInt(chip.getAttribute('data-seconds'), 10) === buffer_duration);
         });
       }
 
-      function renderInput() {
-        input.value = formatSeconds(seconds);
-      }
-
-      function setValue(newSeconds, keepEntry) {
-        seconds = clamp(newSeconds);
-        if (!keepEntry) entryDigits = null;
-        renderInput();
+      // Render buffer_duration (integer seconds) into the HH:MM:SS input
+      // and sync preset selection.
+      function updateDisplay() {
+        input.value = formatDuration(buffer_duration);
         refreshChips();
       }
 
@@ -244,27 +235,31 @@
       }
 
       // Convert typed digits as an HH:MM:SS clock-style entry: each new digit
-      // enters on the right and pushes earlier digits left, capped at 5h.
+      // enters on the right and pushes earlier digits left. buffer_duration is
+      // updated in seconds and capped at 5 hours.
       function applyEntry() {
-        var six = ('000000' + (entryDigits || '')).slice(-6);
-        var h = parseInt(six.slice(0, 2), 10);
-        var m = parseInt(six.slice(2, 4), 10);
-        var s = parseInt(six.slice(4, 6), 10);
-        setValue(h * 3600 + m * 60 + s, true);
+        var six = ('000000' + (entry_digits || '')).slice(-6);
+        var hours = parseInt(six.slice(0, 2), 10);
+        var minutes = parseInt(six.slice(2, 4), 10);
+        var secs = parseInt(six.slice(4, 6), 10);
+        var calculated = hours * 3600 + minutes * 60 + secs;
+        buffer_duration = Math.max(MIN_SECONDS, Math.min(calculated, MAX_SECONDS));
+        updateDisplay();
       }
 
       function typeDigit(digit) {
-        if (entryDigits === null) entryDigits = '';
-        entryDigits = (entryDigits + digit).slice(-6);
+        if (entry_digits === null) entry_digits = '';
+        entry_digits = (entry_digits + digit).slice(-6);
         applyEntry();
         setStatus('');
       }
 
       function backspaceDigit() {
-        if (entryDigits === null) entryDigits = '';
-        entryDigits = entryDigits.slice(0, -1);
-        if (entryDigits.length === 0) {
-          setValue(MIN_SECONDS, true);
+        if (entry_digits === null) entry_digits = '';
+        entry_digits = entry_digits.slice(0, -1);
+        if (entry_digits.length === 0) {
+          buffer_duration = MIN_SECONDS;
+          updateDisplay();
         } else {
           applyEntry();
         }
@@ -272,7 +267,9 @@
       }
 
       function stepBy(delta) {
-        setValue(currentSeconds() + delta);
+        buffer_duration = clampDuration(buffer_duration + delta);
+        entry_digits = null;
+        updateDisplay();
         setStatus('');
       }
 
@@ -285,7 +282,8 @@
         var stored = parseInt(localStorage.getItem(STORAGE_KEY), 10);
         initial = isNaN(stored) ? DEFAULT_SECONDS : stored;
       }
-      setValue(initial);
+      buffer_duration = clampDuration(initial);
+      updateDisplay();
 
       document.getElementById('dec').addEventListener('click', function () {
         stepBy(-STEP_SECONDS);
@@ -295,13 +293,15 @@
       });
       chips.forEach(function (chip) {
         chip.addEventListener('click', function () {
-          setValue(parseInt(chip.getAttribute('data-seconds'), 10));
+          buffer_duration = clampDuration(parseInt(chip.getAttribute('data-seconds'), 10));
+          entry_digits = null;
+          updateDisplay();
           setStatus('');
         });
       });
 
       input.addEventListener('focus', function () {
-        entryDigits = null;
+        entry_digits = null;
         try { input.select(); } catch (e) {}
       });
       input.addEventListener('keydown', function (e) {
@@ -342,20 +342,21 @@
       input.addEventListener('input', function () {
         // Fallback for soft keyboards that don't report keydown keys.
         var raw = input.value.replace(/[^0-9]/g, '');
-        var expected = formatSeconds(seconds).replace(/[^0-9]/g, '');
+        var expected = formatDuration(buffer_duration).replace(/[^0-9]/g, '');
         if (raw.length > expected.length && raw.indexOf(expected) === 0) {
           var added = raw.slice(expected.length);
           for (var i = 0; i < added.length; i++) typeDigit(added.charAt(i));
         } else if (raw.length < expected.length && expected.indexOf(raw) === 0) {
           backspaceDigit();
         } else if (raw !== expected) {
-          entryDigits = null;
+          entry_digits = null;
           for (var j = 0; j < raw.length; j++) typeDigit(raw.charAt(j));
         }
       });
       input.addEventListener('blur', function () {
-        entryDigits = null;
-        setValue(currentSeconds());
+        entry_digits = null;
+        buffer_duration = clampDuration(buffer_duration);
+        updateDisplay();
       });
 
       function saveToWatch(seconds) {
@@ -390,10 +391,11 @@
       }
 
       function save() {
-        setValue(currentSeconds());
-        var value = currentSeconds();
-        localStorage.setItem(STORAGE_KEY, String(value));
-        saveToWatch(value);
+        entry_digits = null;
+        buffer_duration = clampDuration(buffer_duration);
+        updateDisplay();
+        localStorage.setItem(STORAGE_KEY, String(buffer_duration));
+        saveToWatch(buffer_duration);
       }
 
       saveBtn.addEventListener('click', save);
