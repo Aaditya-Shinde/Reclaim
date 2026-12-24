@@ -33,21 +33,16 @@ function respondToConfig(e, reply) {
   }
 }
 
-// When the watchapp connects, push the saved setting so a change made while
-// the app was closed is picked up as soon as it next opens.
-Pebble.addEventListener('ready', function() {
-  var saved = localStorage.getItem(STORAGE_KEY);
-  if (saved !== null) {
-    sendDuration(parseDuration(saved), false);
-  }
-});
+// Don't auto-push a timer on 'ready' — wait for user launch or config save.
+Pebble.addEventListener('ready', function() {});
 
-// Legacy webview flow: opens config.html in a webview; the page returns its
-// result via pebblejs://close#<encoded JSON>.
 Pebble.addEventListener('showConfiguration', function() {
-  sendSettingsFlag(true);
   var saved = localStorage.getItem(STORAGE_KEY) || String(DEFAULT_SECONDS);
-  Pebble.openURL('config.html?duration=' + encodeURIComponent(saved));
+  sendSettingsFlag(true, function() {
+    Pebble.openURL('config.html?duration=' + encodeURIComponent(saved));
+  }, function() {
+    Pebble.openURL('config.html?duration=' + encodeURIComponent(saved));
+  });
 });
 
 Pebble.addEventListener('webviewclosed', function(e) {
@@ -57,22 +52,15 @@ Pebble.addEventListener('webviewclosed', function(e) {
   }
   try {
     var config = JSON.parse(decodeURIComponent(e.response));
-    // Keep the watch in settings mode until the duration has applied, then
-    // let it return to its normal auto-background behavior.
-    sendDuration(rememberDuration(config.duration), true, function() {
-      sendSettingsFlag(false);
-    }, function() {
-      sendSettingsFlag(false);
-    });
+    var seconds = rememberDuration(config.duration);
+    // Keep settings=1 on the duration update so the watch saves the new
+    // duration without starting a timer from the settings session.
+    sendDuration(seconds, true);
   } catch (err) {
-    // Ignore malformed or cancelled response
     sendSettingsFlag(false);
   }
 });
 
-// Bundled configPage flow: the page talks to pkjs with
-// Pebble.sendMessage('pkjs', { duration: <seconds> }) or
-// { settings: true/false } while the settings UI is open/closed.
 Pebble.addEventListener('configmessage', function(e) {
   var data = (e && e.data) || {};
 
@@ -85,10 +73,6 @@ Pebble.addEventListener('configmessage', function(e) {
 
   var seconds = rememberDuration(data.duration);
   sendDuration(seconds, true,
-    function() {
-      respondToConfig(e, { ok: true, duration: seconds });
-    },
-    function() {
-      respondToConfig(e, { ok: false, duration: seconds });
-    });
+    function() { respondToConfig(e, { ok: true, duration: seconds }); },
+    function() { respondToConfig(e, { ok: false, duration: seconds }); });
 });

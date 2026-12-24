@@ -104,6 +104,24 @@
       color: var(--accent);
     }
 
+    .field { margin-top: 16px; }
+    .field label {
+      display: block;
+      font-size: 11px; font-weight: 700; letter-spacing: 0.14em;
+      color: var(--muted); text-transform: uppercase; margin-bottom: 6px;
+    }
+    .field input {
+      width: 100%;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--stroke);
+      border-radius: 12px;
+      padding: 11px 12px;
+      color: var(--text);
+      font-size: 14px;
+      outline: none;
+    }
+    .field input:focus { border-color: var(--accent); }
+
     .save-btn {
       width: 100%;
       margin-top: 18px;
@@ -142,7 +160,7 @@
       <div class="stepper">
         <button class="step-btn" type="button" id="dec" aria-label="Decrease">&minus;</button>
         <div class="value-box">
-          <input id="duration" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="8" value="00:00:00" aria-label="Timer duration hours minutes seconds">
+          <input id="duration" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="8" value="00:00:10" aria-label="Timer duration hours minutes seconds">
         </div>
         <button class="step-btn" type="button" id="inc" aria-label="Increase">+</button>
       </div>
@@ -156,6 +174,16 @@
         <button class="chip" type="button" data-seconds="1800">30m</button>
       </div>
 
+      <div class="field">
+        <label for="webhookUrl">Google Apps Script Webhook URL</label>
+        <input id="webhookUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec">
+      </div>
+
+      <div class="field">
+        <label for="webhookToken">Webhook Token</label>
+        <input id="webhookToken" type="password" placeholder="Optional shared secret">
+      </div>
+
       <button class="save-btn" type="button" id="save">Save to watch</button>
       <div class="status" id="status" role="status"></div>
     </div>
@@ -165,57 +193,80 @@
     (function () {
       var DEFAULT_SECONDS = 10;
       var MIN_SECONDS = 1;
-      var MAX_SECONDS = 5 * 60 * 60; // cap at 5 hours
+      var MAX_SECONDS = 5 * 3600; // 5 hours in seconds
       var STEP_SECONDS = 30;
-      var STORAGE_KEY = 'buffer-duration';
+      var STORAGE_KEYS = {
+        duration: 'buffer-duration',
+        webhookUrl: 'reclaim-webhook-url',
+        webhookToken: 'reclaim-webhook-token'
+      };
 
       var input = document.getElementById('duration');
+      var webhookUrlInput = document.getElementById('webhookUrl');
+      var webhookTokenInput = document.getElementById('webhookToken');
       var statusEl = document.getElementById('status');
       var saveBtn = document.getElementById('save');
       var chips = Array.prototype.slice.call(document.querySelectorAll('.chip'));
 
       var buffer_duration = DEFAULT_SECONDS;
-      var entry_digits = null; // digits typed in the current edit session
+      var entryDigits = '';
+      var lastSyncedDigits = '';
 
-      function clampDuration(value) {
+      function capSeconds(value) {
         var n = parseInt(value, 10);
         if (isNaN(n)) n = DEFAULT_SECONDS;
-        if (n < MIN_SECONDS) n = MIN_SECONDS;
-        if (n > MAX_SECONDS) n = MAX_SECONDS;
-        return n;
+        return Math.max(MIN_SECONDS, Math.min(n, MAX_SECONDS));
       }
 
       function pad2(n) {
         return n < 10 ? '0' + n : String(n);
       }
 
-      function formatDuration(value) {
-        var total = clampDuration(value);
-        var hours = Math.floor(total / 3600);
-        var minutes = Math.floor((total % 3600) / 60);
-        var secs = total % 60;
-        return pad2(hours) + ':' + pad2(minutes) + ':' + pad2(secs);
+      function formatSeconds(totalSec) {
+        var total = capSeconds(totalSec);
+        var h = Math.floor(total / 3600);
+        var m = Math.floor((total % 3600) / 60);
+        var s = total % 60;
+        return pad2(h) + ':' + pad2(m) + ':' + pad2(s);
       }
 
-      function fromUrl() {
-        try {
-          var params = new URLSearchParams(window.location.search);
-          if (params.has('duration')) return parseInt(params.get('duration'), 10);
-        } catch (e) {}
-        return null;
-      }
-
-      function refreshChips() {
+      function updateDisplay() {
+        var formatted = formatSeconds(buffer_duration);
+        input.value = formatted;
+        lastSyncedDigits = formatted.replace(/[^0-9]/g, '');
         chips.forEach(function (chip) {
-          chip.classList.toggle('active', parseInt(chip.getAttribute('data-seconds'), 10) === buffer_duration);
+          var presetSec = parseInt(chip.getAttribute('data-seconds'), 10);
+          chip.classList.toggle('active', presetSec === buffer_duration);
         });
       }
 
-      // Render buffer_duration (integer seconds) into the HH:MM:SS input
-      // and sync preset selection.
-      function updateDisplay() {
-        input.value = formatDuration(buffer_duration);
-        refreshChips();
+      function digitsToSeconds(digits) {
+        var six = ('000000' + (digits || '')).slice(-6);
+        var h = parseInt(six.slice(0, 2), 10);
+        var m = parseInt(six.slice(2, 4), 10);
+        var s = parseInt(six.slice(4, 6), 10);
+        return Math.min(h * 3600 + m * 60 + s, MAX_SECONDS);
+      }
+
+      function setDurationFromDigits(digits) {
+        entryDigits = (digits || '').replace(/[^0-9]/g, '').slice(-6);
+        buffer_duration = entryDigits.length === 0 ? MIN_SECONDS : Math.max(MIN_SECONDS, digitsToSeconds(entryDigits));
+        updateDisplay();
+      }
+
+      function setDurationFromPreset(seconds) {
+        entryDigits = '';
+        buffer_duration = capSeconds(seconds);
+        updateDisplay();
+      }
+
+      function getQueryParam(name) {
+        try {
+          var params = new URLSearchParams(window.location.search);
+          return params.has(name) ? params.get(name) : null;
+        } catch (e) {
+          return null;
+        }
       }
 
       function setStatus(message, kind) {
@@ -223,183 +274,108 @@
         statusEl.className = 'status' + (kind ? ' ' + kind : '');
       }
 
-      // Tell the watchapp (via pkjs) that the settings UI is open so it does
-      // not auto-background and drop the config session while editing.
-      function notifySettings(active) {
-        if (window.Pebble && typeof window.Pebble.sendMessage === 'function') {
-          try {
-            Promise.resolve(window.Pebble.sendMessage('pkjs', { settings: active }))
-              .catch(function () {});
-          } catch (e) {}
-        }
+      function safeStorageGet(key) {
+        try { return localStorage.getItem(key); } catch (e) { return null; }
       }
 
-      // Convert typed digits as an HH:MM:SS clock-style entry: each new digit
-      // enters on the right and pushes earlier digits left. buffer_duration is
-      // updated in seconds and capped at 5 hours.
-      function applyEntry() {
-        var six = ('000000' + (entry_digits || '')).slice(-6);
-        var hours = parseInt(six.slice(0, 2), 10);
-        var minutes = parseInt(six.slice(2, 4), 10);
-        var secs = parseInt(six.slice(4, 6), 10);
-        var calculated = hours * 3600 + minutes * 60 + secs;
-        buffer_duration = Math.max(MIN_SECONDS, Math.min(calculated, MAX_SECONDS));
-        updateDisplay();
+      function safeStorageSet(key, value) {
+        try { localStorage.setItem(key, value); } catch (e) {}
       }
 
-      function typeDigit(digit) {
-        if (entry_digits === null) entry_digits = '';
-        entry_digits = (entry_digits + digit).slice(-6);
-        applyEntry();
-        setStatus('');
-      }
-
-      function backspaceDigit() {
-        if (entry_digits === null) entry_digits = '';
-        entry_digits = entry_digits.slice(0, -1);
-        if (entry_digits.length === 0) {
-          buffer_duration = MIN_SECONDS;
-          updateDisplay();
-        } else {
-          applyEntry();
-        }
-        setStatus('');
-      }
-
-      function stepBy(delta) {
-        buffer_duration = clampDuration(buffer_duration + delta);
-        entry_digits = null;
-        updateDisplay();
-        setStatus('');
-      }
-
-      notifySettings(true);
-      window.addEventListener('pagehide', function () { notifySettings(false); });
-
-      // Initial value: URL parameter -> saved value -> default.
-      var initial = fromUrl();
-      if (initial === null || isNaN(initial)) {
-        var stored = parseInt(localStorage.getItem(STORAGE_KEY), 10);
-        initial = isNaN(stored) ? DEFAULT_SECONDS : stored;
-      }
-      buffer_duration = clampDuration(initial);
+      // Hydrate from URL params (passed by index.js showConfiguration) first.
+      var qDuration = getQueryParam('duration');
+      var initial = qDuration !== null ? parseInt(qDuration, 10) : parseInt(safeStorageGet(STORAGE_KEYS.duration), 10);
+      buffer_duration = capSeconds(isNaN(initial) ? DEFAULT_SECONDS : initial);
       updateDisplay();
 
+      var qUrl = getQueryParam('webhookUrl');
+      webhookUrlInput.value = (qUrl !== null ? qUrl : safeStorageGet(STORAGE_KEYS.webhookUrl)) || '';
+
+      var qToken = getQueryParam('webhookToken');
+      webhookTokenInput.value = (qToken !== null ? qToken : safeStorageGet(STORAGE_KEYS.webhookToken)) || '';
+
       document.getElementById('dec').addEventListener('click', function () {
-        stepBy(-STEP_SECONDS);
+        setDurationFromPreset(buffer_duration - STEP_SECONDS);
+        setStatus('');
       });
+
       document.getElementById('inc').addEventListener('click', function () {
-        stepBy(STEP_SECONDS);
+        setDurationFromPreset(buffer_duration + STEP_SECONDS);
+        setStatus('');
       });
+
       chips.forEach(function (chip) {
         chip.addEventListener('click', function () {
-          buffer_duration = clampDuration(parseInt(chip.getAttribute('data-seconds'), 10));
-          entry_digits = null;
-          updateDisplay();
+          setDurationFromPreset(parseInt(chip.getAttribute('data-seconds'), 10));
           setStatus('');
         });
       });
 
       input.addEventListener('focus', function () {
-        entry_digits = null;
-        try { input.select(); } catch (e) {}
+        entryDigits = '';
+        setTimeout(function () {
+          try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {}
+        }, 0);
       });
-      input.addEventListener('keydown', function (e) {
-        if (e.metaKey || e.ctrlKey || e.altKey) return;
-        var key = e.key || '';
-        if (/^[0-9]$/.test(key)) {
-          e.preventDefault();
-          typeDigit(key);
-        } else if (key === 'Backspace' || key === 'Delete') {
-          e.preventDefault();
-          backspaceDigit();
-        } else if (key === 'ArrowUp') {
-          e.preventDefault();
-          stepBy(STEP_SECONDS);
-        } else if (key === 'ArrowDown') {
-          e.preventDefault();
-          stepBy(-STEP_SECONDS);
-        } else if (key === 'Enter') {
-          e.preventDefault();
-          input.blur();
-          save();
-        } else if (key.length === 1) {
-          e.preventDefault();
-        }
-      });
-      input.addEventListener('beforeinput', function (e) {
-        var type = e.inputType || '';
-        if (type === 'insertText' && /^[0-9]$/.test(e.data || '')) {
-          e.preventDefault();
-          typeDigit(e.data);
-        } else if (type === 'deleteContentBackward' || type === 'deleteContentForward') {
-          e.preventDefault();
-          backspaceDigit();
-        } else if (type) {
-          e.preventDefault();
-        }
-      });
+
+      // Single unified input path that works for both desktop and Android IME.
       input.addEventListener('input', function () {
-        // Fallback for soft keyboards that don't report keydown keys.
-        var raw = input.value.replace(/[^0-9]/g, '');
-        var expected = formatDuration(buffer_duration).replace(/[^0-9]/g, '');
-        if (raw.length > expected.length && raw.indexOf(expected) === 0) {
-          var added = raw.slice(expected.length);
-          for (var i = 0; i < added.length; i++) typeDigit(added.charAt(i));
-        } else if (raw.length < expected.length && expected.indexOf(raw) === 0) {
-          backspaceDigit();
-        } else if (raw !== expected) {
-          entry_digits = null;
-          for (var j = 0; j < raw.length; j++) typeDigit(raw.charAt(j));
+        var digits = input.value.replace(/[^0-9]/g, '');
+        if (digits === lastSyncedDigits) return;
+
+        if (digits.length > lastSyncedDigits.length && digits.indexOf(lastSyncedDigits) === 0) {
+          entryDigits = (entryDigits + digits.slice(lastSyncedDigits.length)).slice(-6);
+        } else if (digits.length < lastSyncedDigits.length && lastSyncedDigits.indexOf(digits) === 0) {
+          entryDigits = entryDigits.slice(0, -(lastSyncedDigits.length - digits.length));
+        } else {
+          entryDigits = digits.slice(-6);
         }
+
+        buffer_duration = entryDigits.length === 0 ? MIN_SECONDS : Math.max(MIN_SECONDS, digitsToSeconds(entryDigits));
+        updateDisplay();
+        setStatus('');
       });
+
       input.addEventListener('blur', function () {
-        entry_digits = null;
-        buffer_duration = clampDuration(buffer_duration);
+        entryDigits = '';
+        buffer_duration = capSeconds(buffer_duration);
         updateDisplay();
       });
-
-      function saveToWatch(seconds) {
-        // Modern bundled config page bridge (configPage in package.json):
-        // the page talks to pkjs, which forwards the value to the watch.
-        if (window.Pebble && typeof window.Pebble.sendMessage === 'function') {
-          saveBtn.disabled = true;
-          setStatus('Sending to watch\u2026');
-          Promise.resolve(window.Pebble.sendMessage('pkjs', { duration: seconds }))
-            .then(function (reply) {
-              if (reply && reply.ok === false) {
-                throw new Error('watch did not acknowledge');
-              }
-              setStatus('Saved \u2014 ' + seconds + 's buffer is live.', 'ok');
-            })
-            .catch(function () {
-              setStatus('Saved here, but the watch did not answer. Is Reclaim open?', 'err');
-            })
-            .then(function () {
-              saveBtn.disabled = false;
-            });
-          return;
-        }
-
-        // Legacy webview flow: return the settings in the close URL and let
-        // pkjs (index.js) forward them via AppMessage.
-        if (window.Pebble && typeof window.Pebble.sendAppMessage === 'function') {
-          window.Pebble.sendAppMessage({ duration: seconds });
-        }
-        window.location.href = 'pebblejs://close#' +
-          encodeURIComponent(JSON.stringify({ duration: seconds }));
-      }
 
       function save() {
-        entry_digits = null;
-        buffer_duration = clampDuration(buffer_duration);
+        buffer_duration = capSeconds(buffer_duration);
+        var webhookUrl = (webhookUrlInput.value || '').trim();
+        var webhookToken = (webhookTokenInput.value || '').trim();
+
+        safeStorageSet(STORAGE_KEYS.duration, String(buffer_duration));
+        safeStorageSet(STORAGE_KEYS.webhookUrl, webhookUrl);
+        safeStorageSet(STORAGE_KEYS.webhookToken, webhookToken);
         updateDisplay();
-        localStorage.setItem(STORAGE_KEY, String(buffer_duration));
-        saveToWatch(buffer_duration);
+
+        var payload = {
+          duration: buffer_duration,
+          webhookUrl: webhookUrl,
+          webhookToken: webhookToken
+        };
+
+        // Standard PebbleKit JS close path (triggers webviewclosed in index.js)
+        var closeUrl = 'pebblejs://close#' + encodeURIComponent(JSON.stringify(payload));
+        setStatus('Saving to watch\u2026', 'ok');
+        window.location.href = closeUrl;
       }
 
       saveBtn.addEventListener('click', save);
     })();
+    function notifySettings(active) {
+      if (window.Pebble && typeof window.Pebble.sendMessage === 'function') {
+        try {
+          Promise.resolve(window.Pebble.sendMessage('pkjs', { settings: active }))
+            .catch(function () {});
+        } catch (e) {}
+      }
+    }
+    notifySettings(true);
+    window.addEventListener('pagehide', function () { notifySettings(false); });
   </script>
 </body>
 </html>
