@@ -5,6 +5,7 @@ static Window *s_window;
 static Layer *s_canvas_layer;      // progress bar, cancel button, cancel glyph
 static TextLayer *s_header_layer;  // "RECLAIM" / "CANCELLED"
 static TextLayer *s_timer_layer;   // large countdown readout
+static TextLayer *s_settings_layer; // centered "Settings" while config is open
 
 // UI geometry (computed once in window_load from the screen bounds).
 static GRect s_bar_rect;
@@ -25,6 +26,7 @@ static bool s_running;                // timer actively counting down
 static bool s_cancelled;              // user pressed down to cancel
 static bool s_closing;                // app is terminating
 static bool s_settings_mode;          // companion app settings page is open
+static bool s_auto_started_timer;     // fresh timer started by this launch
 static bool s_window_on_stack;        // whether our window is currently visible
 static bool s_ui_ready;               // whether window layers are currently created
 
@@ -86,6 +88,19 @@ static bool background_timer_running(void) {
   return s_running && !s_cancelled && !s_closing && s_remaining_sec > 0;
 }
 
+// Cancel button: circle with an "x", aligned with the down button.
+static void draw_cancel_button(GContext *ctx) {
+  graphics_context_set_fill_color(ctx, COLOR_FALLBACK(GColorDarkGray, GColorLightGray));
+  graphics_fill_circle(ctx, s_cancel_center, s_cancel_radius);
+  graphics_context_set_stroke_color(ctx, COLOR_FALLBACK(GColorWhite, GColorBlack));
+  graphics_context_set_stroke_width(ctx, 3);
+  int r = s_cancel_radius - 6;
+  graphics_draw_line(ctx, GPoint(s_cancel_center.x - r, s_cancel_center.y - r),
+                          GPoint(s_cancel_center.x + r, s_cancel_center.y + r));
+  graphics_draw_line(ctx, GPoint(s_cancel_center.x + r, s_cancel_center.y - r),
+                          GPoint(s_cancel_center.x - r, s_cancel_center.y + r));
+}
+
 // Draws the progress bar, cancel button and the big cancel glyph.
 static void canvas_update_proc(Layer *layer, GContext *ctx) {
   graphics_context_set_antialiased(ctx, true);
@@ -102,50 +117,55 @@ static void canvas_update_proc(Layer *layer, GContext *ctx) {
     return;
   }
 
-  // Progress bar track.
-  uint16_t radius = s_bar_rect.size.h / 2;
-  graphics_context_set_fill_color(ctx, COLOR_FALLBACK(GColorDarkGray, GColorDarkGray));
-  graphics_fill_rect(ctx, s_bar_rect, radius, GCornersAll);
+  if (!s_settings_mode) {
+    // Progress bar track.
+    uint16_t radius = s_bar_rect.size.h / 2;
+    graphics_context_set_fill_color(ctx, COLOR_FALLBACK(GColorDarkGray, GColorDarkGray));
+    graphics_fill_rect(ctx, s_bar_rect, radius, GCornersAll);
 
-  // Progress bar fill: the remaining fraction of the configured duration.
-  if (s_running && s_duration_sec > 0 && s_remaining_sec > 0) {
-    uint32_t clamped = s_remaining_sec > s_duration_sec ? s_duration_sec : s_remaining_sec;
-    int fill_w = (s_bar_rect.size.w * (int)clamped) / (int)s_duration_sec;
-    if (fill_w > 0) {
-      uint16_t fill_radius = (fill_w < 2 * radius) ? (uint16_t)(fill_w / 2) : radius;
-      GRect fill_rect = GRect(s_bar_rect.origin.x, s_bar_rect.origin.y, (int16_t)fill_w, s_bar_rect.size.h);
-      graphics_context_set_fill_color(ctx, COLOR_FALLBACK(GColorMediumAquamarine, GColorWhite));
-      graphics_fill_rect(ctx, fill_rect, fill_radius, GCornersAll);
+    // Progress bar fill: the remaining fraction of the configured duration.
+    if (s_running && s_duration_sec > 0 && s_remaining_sec > 0) {
+      uint32_t clamped = s_remaining_sec > s_duration_sec ? s_duration_sec : s_remaining_sec;
+      int fill_w = (s_bar_rect.size.w * (int)clamped) / (int)s_duration_sec;
+      if (fill_w > 0) {
+        uint16_t fill_radius = (fill_w < 2 * radius) ? (uint16_t)(fill_w / 2) : radius;
+        GRect fill_rect = GRect(s_bar_rect.origin.x, s_bar_rect.origin.y, (int16_t)fill_w, s_bar_rect.size.h);
+        graphics_context_set_fill_color(ctx, COLOR_FALLBACK(GColorMediumAquamarine, GColorWhite));
+        graphics_fill_rect(ctx, fill_rect, fill_radius, GCornersAll);
+      }
     }
   }
 
-  // Cancel button: circle with an "x", aligned with the down button.
-  graphics_context_set_fill_color(ctx, COLOR_FALLBACK(GColorDarkGray, GColorLightGray));
-  graphics_fill_circle(ctx, s_cancel_center, s_cancel_radius);
-  graphics_context_set_stroke_color(ctx, COLOR_FALLBACK(GColorWhite, GColorBlack));
-  graphics_context_set_stroke_width(ctx, 3);
-  int r = s_cancel_radius - 6;
-  graphics_draw_line(ctx, GPoint(s_cancel_center.x - r, s_cancel_center.y - r),
-                          GPoint(s_cancel_center.x + r, s_cancel_center.y + r));
-  graphics_draw_line(ctx, GPoint(s_cancel_center.x + r, s_cancel_center.y - r),
-                          GPoint(s_cancel_center.x - r, s_cancel_center.y + r));
+  draw_cancel_button(ctx);
 }
 
 static void update_display(void) {
-  if (!s_ui_ready || !s_window || !s_canvas_layer || !s_header_layer || !s_timer_layer) {
+  if (!s_ui_ready || !s_window || !s_canvas_layer || !s_header_layer || !s_timer_layer || !s_settings_layer) {
     return;
   }
 
   if (s_cancelled) {
     // Redshifted cancel state: no timer, "CANCELLED" header, big X on the canvas.
+    layer_set_hidden(text_layer_get_layer(s_settings_layer), true);
+    layer_set_hidden(text_layer_get_layer(s_header_layer), false);
+    layer_set_hidden(text_layer_get_layer(s_timer_layer), false);
     window_set_background_color(s_window, COLOR_FALLBACK(GColorDarkCandyAppleRed, GColorWhite));
     text_layer_set_text_color(s_header_layer, COLOR_FALLBACK(GColorWhite, GColorBlack));
     text_layer_set_text(s_header_layer, "CANCELLED");
     text_layer_set_text(s_timer_layer, "");
+  } else if (s_settings_mode) {
+    // Settings-only screen: centered "Settings" and the cancel button.
+    window_set_background_color(s_window, GColorBlack);
+    layer_set_hidden(text_layer_get_layer(s_header_layer), true);
+    layer_set_hidden(text_layer_get_layer(s_timer_layer), true);
+    layer_set_hidden(text_layer_get_layer(s_settings_layer), false);
   } else {
     window_set_background_color(s_window, GColorBlack);
+    layer_set_hidden(text_layer_get_layer(s_settings_layer), true);
+    layer_set_hidden(text_layer_get_layer(s_header_layer), false);
+    layer_set_hidden(text_layer_get_layer(s_timer_layer), false);
     text_layer_set_text_color(s_header_layer, COLOR_FALLBACK(GColorMediumAquamarine, GColorWhite));
-    text_layer_set_text(s_header_layer, s_settings_mode ? "SETTINGS" : "RECLAIM");
+    text_layer_set_text(s_header_layer, "RECLAIM");
 
     if (!s_running) {
       text_layer_set_text(s_timer_layer, "00:00");
@@ -281,10 +301,18 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
     from_settings = active;
     if (active) {
       stop_timer_handle(&s_auto_bg_timer);
+      if (s_auto_started_timer) {
+        // Launched via the companion settings page: don't leave a timer started.
+        stop_timer_handle(&s_tick_timer);
+        s_running = false;
+        s_remaining_sec = 0;
+        clear_timer_state();
+      }
     } else if (!s_closing && !s_cancelled && s_window_on_stack && !s_auto_bg_timer) {
       // Settings closed: resume the normal 3s return to watchface.
       s_auto_bg_timer = app_timer_register(AUTO_BG_MS, auto_bg_timer_callback, NULL);
     }
+    s_auto_started_timer = false;
     update_display();
   }
 
@@ -341,6 +369,16 @@ static void prv_window_load(Window *window) {
   text_layer_set_text_alignment(s_timer_layer, GTextAlignmentCenter);
   layer_add_child(window_layer, text_layer_get_layer(s_timer_layer));
 
+  // Centered "Settings" label shown while the companion settings page is open.
+  s_settings_layer = text_layer_create(GRect(0, h / 2 - 18, w, 36));
+  text_layer_set_font(s_settings_layer, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD));
+  text_layer_set_background_color(s_settings_layer, GColorClear);
+  text_layer_set_text_color(s_settings_layer, GColorWhite);
+  text_layer_set_text_alignment(s_settings_layer, GTextAlignmentCenter);
+  text_layer_set_text(s_settings_layer, "Settings");
+  layer_add_child(window_layer, text_layer_get_layer(s_settings_layer));
+  layer_set_hidden(text_layer_get_layer(s_settings_layer), true);
+
   // Slim rounded progress bar below the countdown.
   int bar_margin = w / 6;
   s_bar_rect = GRect(bar_margin, timer_center_y + 30, w - 2 * bar_margin, 8);
@@ -364,6 +402,16 @@ static void prv_window_load(Window *window) {
   }
   s_duration_sec = duration_sec;
 
+  s_auto_started_timer = false;
+  if (s_settings_mode) {
+    // Opened from companion settings: show only the Settings screen, no timer.
+    s_running = false;
+    s_cancelled = false;
+    s_closing = false;
+    update_display();
+    return;
+  }
+
   // Resume a persisted timer if one is still active and unexpired.
   SavedTimerState saved_state = {0};
   if (persist_exists(PERSIST_KEY_TIMER_STATE) &&
@@ -380,23 +428,24 @@ static void prv_window_load(Window *window) {
       update_display();
       stop_timer_handle(&s_tick_timer);
       s_tick_timer = app_timer_register(1000, tick_timer_callback, NULL);
-      if (!s_settings_mode) {
-        s_auto_bg_timer = app_timer_register(AUTO_BG_MS, auto_bg_timer_callback, NULL);
-      }
+      s_auto_bg_timer = app_timer_register(AUTO_BG_MS, auto_bg_timer_callback, NULL);
       return;
     }
     clear_timer_state();
   }
 
   start_fresh_timer(duration_sec, true);
+  s_auto_started_timer = true;
 }
 
 static void prv_window_unload(Window *window) {
   text_layer_destroy(s_header_layer);
   text_layer_destroy(s_timer_layer);
+  text_layer_destroy(s_settings_layer);
   layer_destroy(s_canvas_layer);
   s_header_layer = NULL;
   s_timer_layer = NULL;
+  s_settings_layer = NULL;
   s_canvas_layer = NULL;
   s_ui_ready = false;
   s_window_on_stack = false;
@@ -410,6 +459,7 @@ static void app_focus_handler(bool in_focus) {
 
 static void prv_init(void) {
   s_settings_mode = false;
+  s_auto_started_timer = false;
   s_window = window_create();
   window_set_click_config_provider(s_window, prv_click_config_provider);
   window_set_window_handlers(s_window, (WindowHandlers) {

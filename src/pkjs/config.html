@@ -78,16 +78,13 @@
       width: 100%; min-width: 0;
       background: transparent; border: none; outline: none;
       color: var(--accent);
-      font-size: 40px; font-weight: 700;
+      font-size: clamp(22px, 8vw, 34px); font-weight: 700;
       font-variant-numeric: tabular-nums;
-      text-align: right;
+      letter-spacing: 0.02em;
+      text-align: center;
+      caret-color: var(--accent);
       font-family: "SF Mono", ui-monospace, "Roboto Mono", Menlo, monospace;
-      -moz-appearance: textfield;
-      appearance: textfield;
     }
-    #duration::-webkit-outer-spin-button,
-    #duration::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-    .unit { color: var(--muted); font-size: 13px; font-weight: 600; padding-right: 4px; }
 
     .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
     .chip {
@@ -145,8 +142,7 @@
       <div class="stepper">
         <button class="step-btn" type="button" id="dec" aria-label="Decrease">&minus;</button>
         <div class="value-box">
-          <input id="duration" type="number" inputmode="numeric" min="1" max="86400" value="10">
-          <span class="unit">sec</span>
+          <input id="duration" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="8" value="00:00:00" aria-label="Timer duration hours minutes seconds">
         </div>
         <button class="step-btn" type="button" id="inc" aria-label="Increase">+</button>
       </div>
@@ -169,7 +165,8 @@
     (function () {
       var DEFAULT_SECONDS = 10;
       var MIN_SECONDS = 1;
-      var MAX_SECONDS = 86400;
+      var MAX_SECONDS = 5 * 60 * 60; // cap at 5 hours
+      var STEP_SECONDS = 30;
       var STORAGE_KEY = 'buffer-duration';
 
       var input = document.getElementById('duration');
@@ -177,12 +174,27 @@
       var saveBtn = document.getElementById('save');
       var chips = Array.prototype.slice.call(document.querySelectorAll('.chip'));
 
+      var seconds = DEFAULT_SECONDS;
+      var entryDigits = null; // digits typed in the current edit session
+
       function clamp(value) {
         var n = parseInt(value, 10);
         if (isNaN(n)) n = DEFAULT_SECONDS;
         if (n < MIN_SECONDS) n = MIN_SECONDS;
         if (n > MAX_SECONDS) n = MAX_SECONDS;
         return n;
+      }
+
+      function pad2(n) {
+        return n < 10 ? '0' + n : String(n);
+      }
+
+      function formatSeconds(value) {
+        var total = clamp(value);
+        var hours = Math.floor(total / 3600);
+        var minutes = Math.floor((total % 3600) / 60);
+        var secs = total % 60;
+        return pad2(hours) + ':' + pad2(minutes) + ':' + pad2(secs);
       }
 
       function fromUrl() {
@@ -194,7 +206,7 @@
       }
 
       function currentSeconds() {
-        return clamp(input.value);
+        return clamp(seconds);
       }
 
       function refreshChips() {
@@ -204,8 +216,14 @@
         });
       }
 
-      function setValue(seconds) {
-        input.value = clamp(seconds);
+      function renderInput() {
+        input.value = formatSeconds(seconds);
+      }
+
+      function setValue(newSeconds, keepEntry) {
+        seconds = clamp(newSeconds);
+        if (!keepEntry) entryDigits = null;
+        renderInput();
         refreshChips();
       }
 
@@ -225,6 +243,39 @@
         }
       }
 
+      // Convert typed digits as an HH:MM:SS clock-style entry: each new digit
+      // enters on the right and pushes earlier digits left, capped at 5h.
+      function applyEntry() {
+        var six = ('000000' + (entryDigits || '')).slice(-6);
+        var h = parseInt(six.slice(0, 2), 10);
+        var m = parseInt(six.slice(2, 4), 10);
+        var s = parseInt(six.slice(4, 6), 10);
+        setValue(h * 3600 + m * 60 + s, true);
+      }
+
+      function typeDigit(digit) {
+        if (entryDigits === null) entryDigits = '';
+        entryDigits = (entryDigits + digit).slice(-6);
+        applyEntry();
+        setStatus('');
+      }
+
+      function backspaceDigit() {
+        if (entryDigits === null) entryDigits = '';
+        entryDigits = entryDigits.slice(0, -1);
+        if (entryDigits.length === 0) {
+          setValue(MIN_SECONDS, true);
+        } else {
+          applyEntry();
+        }
+        setStatus('');
+      }
+
+      function stepBy(delta) {
+        setValue(currentSeconds() + delta);
+        setStatus('');
+      }
+
       notifySettings(true);
       window.addEventListener('pagehide', function () { notifySettings(false); });
 
@@ -237,25 +288,74 @@
       setValue(initial);
 
       document.getElementById('dec').addEventListener('click', function () {
-        setValue(currentSeconds() - (currentSeconds() > 60 ? 10 : 1));
-        setStatus('');
+        stepBy(-STEP_SECONDS);
       });
       document.getElementById('inc').addEventListener('click', function () {
-        setValue(currentSeconds() + (currentSeconds() >= 60 ? 10 : 1));
-        setStatus('');
-      });
-      input.addEventListener('input', function () {
-        refreshChips();
-        setStatus('');
-      });
-      input.addEventListener('blur', function () {
-        setValue(currentSeconds());
+        stepBy(STEP_SECONDS);
       });
       chips.forEach(function (chip) {
         chip.addEventListener('click', function () {
-          setValue(chip.getAttribute('data-seconds'));
+          setValue(parseInt(chip.getAttribute('data-seconds'), 10));
           setStatus('');
         });
+      });
+
+      input.addEventListener('focus', function () {
+        entryDigits = null;
+        try { input.select(); } catch (e) {}
+      });
+      input.addEventListener('keydown', function (e) {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        var key = e.key || '';
+        if (/^[0-9]$/.test(key)) {
+          e.preventDefault();
+          typeDigit(key);
+        } else if (key === 'Backspace' || key === 'Delete') {
+          e.preventDefault();
+          backspaceDigit();
+        } else if (key === 'ArrowUp') {
+          e.preventDefault();
+          stepBy(STEP_SECONDS);
+        } else if (key === 'ArrowDown') {
+          e.preventDefault();
+          stepBy(-STEP_SECONDS);
+        } else if (key === 'Enter') {
+          e.preventDefault();
+          input.blur();
+          save();
+        } else if (key.length === 1) {
+          e.preventDefault();
+        }
+      });
+      input.addEventListener('beforeinput', function (e) {
+        var type = e.inputType || '';
+        if (type === 'insertText' && /^[0-9]$/.test(e.data || '')) {
+          e.preventDefault();
+          typeDigit(e.data);
+        } else if (type === 'deleteContentBackward' || type === 'deleteContentForward') {
+          e.preventDefault();
+          backspaceDigit();
+        } else if (type) {
+          e.preventDefault();
+        }
+      });
+      input.addEventListener('input', function () {
+        // Fallback for soft keyboards that don't report keydown keys.
+        var raw = input.value.replace(/[^0-9]/g, '');
+        var expected = formatSeconds(seconds).replace(/[^0-9]/g, '');
+        if (raw.length > expected.length && raw.indexOf(expected) === 0) {
+          var added = raw.slice(expected.length);
+          for (var i = 0; i < added.length; i++) typeDigit(added.charAt(i));
+        } else if (raw.length < expected.length && expected.indexOf(raw) === 0) {
+          backspaceDigit();
+        } else if (raw !== expected) {
+          entryDigits = null;
+          for (var j = 0; j < raw.length; j++) typeDigit(raw.charAt(j));
+        }
+      });
+      input.addEventListener('blur', function () {
+        entryDigits = null;
+        setValue(currentSeconds());
       });
 
       function saveToWatch(seconds) {
@@ -290,20 +390,13 @@
       }
 
       function save() {
-        var seconds = currentSeconds();
-        input.value = seconds;
-        refreshChips();
-        localStorage.setItem(STORAGE_KEY, String(seconds));
-        saveToWatch(seconds);
+        setValue(currentSeconds());
+        var value = currentSeconds();
+        localStorage.setItem(STORAGE_KEY, String(value));
+        saveToWatch(value);
       }
 
       saveBtn.addEventListener('click', save);
-      input.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter') {
-          input.blur();
-          save();
-        }
-      });
     })();
   </script>
 </body>
